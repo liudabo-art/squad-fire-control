@@ -3,10 +3,10 @@
 
   var STORAGE_KEY = "sqd-fire-control-v1";
   var state = loadState() || {
-    mapId: "al-basrah", layer: "basemap", weaponId: "mortar-table-squ", gunElevation: 0,
-    gun: { x: 0.33, y: 0.58, elevation: 0 },
-    targets: [{ id: "A", x: 0.66, y: 0.34, elevation: 0 }], selectedTargetId: "A", mode: "gun", zoom: 1, panX: 0, panY: 0, image: null, imageUrl: null
+    mapId: "al-basrah", layer: "basemap", weaponId: "mortar", arc: "auto", autoHeight: true, gunElevation: 0,
+    gun: null, targets: [], selectedTargetId: null, mode: "gun", zoom: 1, panX: 0, panY: 0, image: null, imageUrl: null
   };
+  var terrain = { key: null, status: "manual", sample: null };
   var history = [];
   var els = {};
   var suppressNextMapClick = false;
@@ -25,17 +25,20 @@
       if (saved && ["AAS v1", "RAAS v2", "Invasion v1"].indexOf(saved.layer) >= 0) saved.layer = "basemap";
       if (saved) {
         saved.weaponId = MortarCalc.normalizeWeaponId(saved.weaponId || "mortar-table-squ");
-        if (MortarCalc.findWeapon(saved.weaponId).id !== saved.weaponId) saved.weaponId = "mortar-table-squ";
+        if (MortarCalc.findWeapon(saved.weaponId).id !== saved.weaponId) saved.weaponId = "mortar";
+        saved.autoHeight = saved.autoHeight === true;
+        saved.arc = validArc(saved.arc);
       }
       return saved;
     } catch (e) { return null; }
   }
-  function snapshot() { history.push(JSON.stringify(state)); if (history.length > 20) history.shift(); }
-  function restoreSnapshot() { if (!history.length) return; state = JSON.parse(history.pop()); render(); }
+  function validArc(arc) { return ["low", "high"].includes(arc) ? arc : "auto"; }
+  function snapshot() { $("undoBtn").disabled = false; history.push(JSON.stringify(state)); if (history.length > 20) history.shift(); }
+  function restoreSnapshot() { if (!history.length) return; state = JSON.parse(history.pop()); $("undoBtn").disabled = !history.length; render(); }
   function currentMap() { return MortarCalc.findMap(state.mapId); }
   function currentWeapon() { return MortarCalc.findWeapon(state.weaponId); }
   function mapCode(name) { return name.split(/\s+/).map(function (v) { return v[0]; }).join("").slice(0, 3).toUpperCase(); }
-  function formatDistance(m) { return m == null ? "—" : (m >= 1000 ? (m / 1000).toFixed(2) + " km" : Math.round(m) + " m"); }
+  function formatDistance(m) { return m == null ? "—" : m + " m"; }
   function formatRadius(m) { return m == null ? "—" : m.toFixed(1) + " m"; }
   function pad2(v) { return String(v).padStart(2, "0"); }
   function titleCaseMap(name) { return name.toUpperCase(); }
@@ -53,13 +56,20 @@
       if (!groups[groupName]) { groups[groupName] = document.createElement("optgroup"); groups[groupName].label = groupName; els.mapSelect.appendChild(groups[groupName]); }
       var option = document.createElement("option"); option.value = map.id; option.textContent = map.name; groups[groupName].appendChild(option);
     });
+    var official = MortarCalc.maps.filter(function (map) { return map.category === "official"; }).length;
+    $("mapSummary").textContent = official + " 张原版图，" + (MortarCalc.maps.length - official) + " 张模组图。";
     var weaponGroups = {};
     MortarCalc.weapons.forEach(function (weapon) {
       var groupName = weapon.group || "曲射武器";
       if (!weaponGroups[groupName]) { weaponGroups[groupName] = document.createElement("optgroup"); weaponGroups[groupName].label = groupName; els.weaponSelect.appendChild(weaponGroups[groupName]); }
-      var option = document.createElement("option"); option.value = weapon.id; option.textContent = weapon.name + " · " + formatDistance(weapon.maxRange); weaponGroups[groupName].appendChild(option);
+      var option = document.createElement("option"); option.value = weapon.id; option.textContent = weapon.name + " · " + sightType(weapon); weaponGroups[groupName].appendChild(option);
     });
     bindEvents(); render();
+    if (window.ResizeObserver) {
+      new ResizeObserver(function () {
+        resizeMapStage(effectiveMap()); applyZoom(); renderMarkers();
+      }).observe($("mapStageWrap"));
+    }
     window.addEventListener("resize", function () { resizeMapStage(effectiveMap()); renderGrid(effectiveMap()); applyZoom(); renderRange(); renderMarkers(); });
     window.addEventListener("load", function () { if (window.lucide) window.lucide.createIcons(); });
     if (window.lucide) window.lucide.createIcons();
@@ -74,10 +84,36 @@
       });
     });
     bindTouchMap();
-    els.mapSelect.addEventListener("change", function () { snapshot(); state.mapId = this.value; state.image = null; state.imageUrl = null; state.zoom = 1; state.panX = 0; state.panY = 0; render(); });
+    els.mapSelect.addEventListener("change", function () {
+      snapshot();
+      state.mapId = this.value;
+      clearMarkers();
+      state.image = null; state.imageUrl = null; state.zoom = 1; state.panX = 0; state.panY = 0;
+      render();
+    });
     els.layerSelect.addEventListener("change", function () { snapshot(); state.layer = this.value; render(); });
-    els.weaponSelect.addEventListener("change", function () { snapshot(); state.weaponId = this.value; render(); });
-    $("gunElevation").addEventListener("change", function () { state.gunElevation = Number(this.value) || 0; if (state.gun) state.gun.elevation = state.gunElevation; saveState(); renderSolutions(); });
+    els.weaponSelect.addEventListener("change", function () { snapshot(); state.weaponId = this.value; state.arc = "auto"; render(); });
+    $("useCurrentMortar").addEventListener("click", function () {
+      snapshot(); state.weaponId = "mortar"; state.arc = "auto"; render();
+    });
+    $("arcSelect").addEventListener("change", function () { snapshot(); state.arc = this.value; render(); });
+    $("autoHeight").addEventListener("change", function () { snapshot(); state.autoHeight = this.checked; render(); });
+    $("gunElevation").addEventListener("change", function () { snapshot(); state.gunElevation = this.valueAsNumber || 0; if (state.gun) state.gun.elevation = state.gunElevation; saveState(); renderMarkers(); renderSolutions(); });
+    $("gridForm").addEventListener("submit", function (event) {
+      event.preventDefault();
+      var point = MortarCalc.parseGrid($("gridInput").value, effectiveMap());
+      if (!point) {
+        $("gridHelp").textContent = "坐标格式有误或超出本图，例如 G06-8-9。";
+        $("gridInput").focus(); return;
+      }
+      var isGun = state.mode === "gun";
+      if (!placePoint(point)) return;
+      $("gridHelp").textContent = (isGun ? "炮位" : "目标 " + state.selectedTargetId) + " 已定位到 " + formatGrid(point);
+      $("gridInput").value = "";
+    });
+    $("resetScale").addEventListener("click", function () {
+      snapshot(); if (state.mapScales) delete state.mapScales[state.mapId]; render();
+    });
     $("mapWidth").addEventListener("change", updateMapScale);
     $("mapHeight").addEventListener("change", updateMapScale);
     $("gunModeBtn").addEventListener("click", function () { setMode("gun"); });
@@ -106,29 +142,133 @@
     window.addEventListener("keydown", function (event) { if (event.target.matches("input,select,textarea")) return; if (event.key.toLowerCase() === "g") setMode("gun"); if (event.key.toLowerCase() === "t") setMode("target"); if (event.key === "Delete") deleteSelected(); });
   }
 
-  function setMode(mode) { state.mode = mode; $("gunModeBtn").classList.toggle("active", mode === "gun"); $("targetModeBtn").classList.toggle("active", mode === "target"); updateStatus(); }
+  function setMode(mode) { if (!state.gun) mode = "gun"; state.mode = mode; $("gunModeBtn").classList.toggle("active", mode === "gun"); $("targetModeBtn").classList.toggle("active", mode === "target"); updateStatus(); }
 
   function handleMapClick(event) {
     if (!event.fromTouch && Date.now() < touchClickUntil) return;
     if (suppressNextMapClick) { suppressNextMapClick = false; return; }
     if (event.target.closest("button") || event.target.closest(".marker")) return;
     if (event.button !== 0 || event.shiftKey) return;
-    var point = mapPointAt(event.clientX, event.clientY);
+    placePoint(mapPointAt(event.clientX, event.clientY));
+  }
+
+  function placePoint(point) {
+    if (state.mode === "target" && state.targets.length >= 26) {
+      window.alert("最多可添加 26 个目标，请先删除一个目标。"); return false;
+    }
     snapshot();
-    if (state.mode === "gun") { state.gun = { x: point.x, y: point.y, elevation: Number(state.gunElevation) || 0 }; }
-    else { var id = nextTargetId(); if (id == null) { window.alert('最多可添加 26 个目标，请先删除一个目标。'); return; } state.targets.push({ id: id, x: point.x, y: point.y, elevation: 0 }); state.selectedTargetId = id; mobileRevealTargetId = id; }
+    if (state.mode === "gun") { state.gun = { x: point.x, y: point.y, elevation: Number(state.gunElevation) || 0 }; state.mode = "target"; }
+    else {
+      var id = nextTargetId();
+      state.targets.push({ id: id, x: point.x, y: point.y, elevation: 0 });
+      state.selectedTargetId = mobileRevealTargetId = id;
+    }
     render();
+    return true;
   }
 
   function nextTargetId() { var i = 0; while (i < 26 && state.targets.some(function (target) { return target.id === String.fromCharCode(65 + i); })) i++; return i < 26 ? String.fromCharCode(65 + i) : null; }
   function deleteSelected() { if (!state.selectedTargetId || !state.targets.length) return; snapshot(); state.targets = state.targets.filter(function (target) { return target.id !== state.selectedTargetId; }); state.selectedTargetId = state.targets.length ? state.targets[state.targets.length - 1].id : null; render(); }
 
+  function sightType(weapon) {
+    if (weapon.modelType === "distance") return weapon.maxRange ? "机瞄归零" : "仅测距";
+    return { mil: "整数密位", deg: "角度 0.1°", degMin: "度分 1′", m: "归零档位" }[weapon.unit];
+  }
+
+  function terrainLabel() {
+    return { ready: "地形高差", manual: "手动高差", loading: "高程加载中", failed: "无高程 · 手动" }[terrain.status];
+  }
+
+  function setTerrainStatus(status, detail) {
+    terrain.status = status;
+    $("terrainStatus").dataset.state = status;
+    $("terrainStatus").textContent = detail;
+    $("gunHeightLabel").textContent = status === "ready" ? "炮位离地修正" : "炮位高度";
+  }
+
+  // Read only a 2 × 2 patch. Large maps can be over 8K square.
+  function terrainSampler(image, scale) {
+    var canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 2;
+    var context = canvas.getContext("2d", { willReadFrequently: true });
+    var width = image.naturalWidth, height = image.naturalHeight;
+    if (!context || width < 2 || height < 2) throw new Error("Invalid heightmap");
+    var cache = new WeakMap();
+    return function (point) {
+      var last = cache.get(point);
+      if (last && last.x === point.x && last.y === point.y) return last.value;
+      var x = clamp(point.x, 0, 1) * (width - 1);
+      var y = clamp(point.y, 0, 1) * (height - 1);
+      var left = Math.min(Math.floor(x), width - 2), top = Math.min(Math.floor(y), height - 2);
+      context.drawImage(image, left, top, 2, 2, 0, 0, 2, 2);
+      var pixels = context.getImageData(0, 0, 2, 2).data;
+      function raw(i) { return 255 + pixels[i] - pixels[i + 2]; }
+      var u = x - left, v = y - top;
+      var value = ((raw(0) * (1 - u) + raw(4) * u) * (1 - v) + (raw(8) * (1 - u) + raw(12) * u) * v) * scale;
+      cache.set(point, { x: point.x, y: point.y, value: value });
+      return value;
+    };
+  }
+
+  function prepareTerrain(map) {
+    var custom = state.image || state.imageUrl || map.widthKm !== currentMap().widthKm || map.heightKm !== currentMap().heightKm;
+    var blocked = custom ? "自定义底图或比例" : !map.heightmapUrl ? "本图缺少高程数据" : "";
+    $("autoHeight").disabled = !!blocked;
+    $("autoHeight").checked = state.autoHeight && !blocked;
+    var key = blocked || (state.autoHeight ? map.id : "manual");
+    if (terrain.key === key) return;
+    var request = terrain = { key: key, sample: null };
+    if (blocked || !state.autoHeight) {
+      setTerrainStatus("manual", (blocked ? blocked + "，" : "") + "请按同一基准输入炮位和目标高度。");
+      return;
+    }
+    setTerrainStatus("loading", "正在读取地面高度，暂用手动值。");
+    function load(local) {
+      var img = new Image();
+      if (!local) img.crossOrigin = "anonymous";
+      img.referrerPolicy = "no-referrer";
+      img.onerror = function () {
+        if (terrain !== request) return;
+        if (local) { load(false); return; }
+        setTerrainStatus("failed", "高程加载失败，暂用手动值。重新勾选可重试。");
+        renderMarkers(); renderSolutions();
+      };
+      img.onload = function () {
+        if (terrain !== request) return;
+        try {
+          var sample = terrainSampler(img, map.heightScale);
+          sample({ x: 0, y: 0 });
+          terrain.sample = sample;
+        } catch (_) { img.onerror(); return; }
+        setTerrainStatus("ready", (local ? "离线" : "在线") + "地形已启用。地面填 0，楼顶等位置填写离地高度。");
+        renderMarkers(); renderSolutions();
+      };
+      img.src = local ? "./map-assets/" + map.id + ".png" : map.heightmapUrl;
+    }
+    // A browser opening a file directly cannot read local canvas pixels.
+    load(location.protocol !== "file:" || !!window.DesktopApp);
+  }
+
   function render() {
-    els.mapSelect.value = state.mapId; els.layerSelect.value = state.layer; els.weaponSelect.value = state.weaponId; $("gunElevation").value = state.gunElevation || 0;
-    document.querySelectorAll(".layer-chip").forEach(function (b) { b.classList.toggle("active", b.dataset.layer === state.layer); });
-    var map = effectiveMap(); var weapon = currentWeapon(); $("mapWidth").value = map.widthKm; $("mapHeight").value = map.heightKm; $("mapTitle").textContent = titleCaseMap(map.name); $("mapSize").textContent = formatMapKm(map.widthKm * 1000) + " × " + formatMapKm(map.heightKm * 1000) + " KM"; $("solutionMapCode").textContent = mapCode(map.name); $("weaponStatus").textContent = weapon.status === "table" ? "社区射表插值 / 最大射程 " + formatDistance(weapon.maxRange) : "社区弹道模型 / 理论最大射程 " + formatDistance(weapon.maxRange);
-    if (["basemap", "topomap", "terrainmap"].indexOf(state.layer) < 0) state.layer = "basemap";
+    var map = effectiveMap(), weapon = currentWeapon();
+    els.mapSelect.value = map.id;
+    els.weaponSelect.value = weapon.id;
+    $("gunElevation").value = state.gunElevation || 0;
+    $("mapWidth").value = map.widthKm; $("mapHeight").value = map.heightKm;
+    $("mapTitle").textContent = titleCaseMap(map.name);
+    $("mapSize").textContent = formatMapKm(map.widthKm * 1000) + " × " + formatMapKm(map.heightKm * 1000) + " KM";
+    $("solutionMapCode").textContent = mapCode(map.name);
+    $("arcField").hidden = !weapon.dualArc;
+    $("useCurrentMortar").hidden = weapon.status !== "table";
+    $("arcSelect").value = state.arc;
+    $("weaponStatus").textContent = sightType(weapon) + " · " + (weapon.hint ||
+      (weapon.shots ? "仅平地实测档位" : (weapon.status === "table" ? "旧射表 " : "平地约 ") + formatDistance(weapon.maxRange)));
+    $("deleteBtn").disabled = !state.targets.length;
+    $("targetModeBtn").disabled = !state.gun;
+    els.layerSelect.disabled = !!(map.singleLayer || state.image || state.imageUrl);
+    if (els.layerSelect.disabled || !["basemap", "topomap", "terrainmap"].includes(state.layer)) state.layer = "basemap";
     els.layerSelect.value = state.layer;
+    prepareTerrain(map);
     var imageSource = currentMapImageSource(map);
     els.mapImage.classList.remove("has-image");
     els.mapImage.style.backgroundImage = "";
@@ -154,7 +294,10 @@
       els.mapRaster.dataset.fallbackTried = "0";
       els.mapRaster.src = imageSource;
     }
-    else if (els.mapRaster.complete && els.mapRaster.naturalWidth) els.mapImage.classList.add("has-image");
+    else if (els.mapRaster.complete) {
+      if (els.mapRaster.naturalWidth) els.mapImage.classList.add("has-image");
+      else els.mapRaster.onerror();
+    }
     els.mapRaster.alt = map.name + " 地图底图";
     $("mapUrlInput").value = state.imageUrl || "";
     resizeMapStage(map);
@@ -167,9 +310,10 @@
     var bounds = $("mapStageWrap").getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
     var aspect = map.widthKm / map.heightKm;
-    var width = Math.min(bounds.width * 0.92, 1000);
+    var width = Math.min(bounds.width - 24, 1000);
     var height = width / aspect;
-    var maxHeight = bounds.height * 0.8;
+    var mobile = window.matchMedia("(max-width: 860px)").matches;
+    var maxHeight = Math.max(1, bounds.height - (mobile ? 38 : 60));
     if (height > maxHeight) { height = maxHeight; width = height * aspect; }
     els.mapStage.style.width = Math.round(width) + "px";
     els.mapStage.style.height = Math.round(height) + "px";
@@ -208,14 +352,9 @@
   }
 
   function retryMapLoad() {
-    var source = currentMapImageSource(currentMap());
-    els.mapImage.classList.remove("has-image", "map-load-failed");
-    els.mapImage.querySelector(".map-placeholder p").textContent = "地图加载中";
-    els.mapImage.querySelector(".map-placeholder small").textContent = "正在重试加载 " + currentMap().name + " 地图底图";
     els.mapRaster.dataset.requestedSource = "";
-    els.mapRaster.dataset.fallbackTried = "0";
-    els.mapRaster.removeAttribute("src");
-    window.setTimeout(function () { els.mapRaster.src = source; }, 0);
+    if (terrain.status === "failed") terrain.key = null;
+    render();
   }
 
   function currentMapImageSource(map) {
@@ -365,6 +504,7 @@
         if (gesture && !gesture.moved && !gesture.multi && event.type !== 'pointercancel') {
           if (gesture.marker) {
             if (gesture.marker.dataset.kind === 'target') state.selectedTargetId = gesture.marker.dataset.id;
+            mobileRevealTargetId = state.selectedTargetId;
             renderMarkers(); renderSolutions();
           } else handleMapClick({ fromTouch: true, target: els.mapStage, button: 0, clientX: event.clientX, clientY: event.clientY });
         }
@@ -397,21 +537,27 @@
   }
   function renderRange() {
     var weapon = currentWeapon();
+    $("minRing").hidden = !(state.gun && weapon.minRange && weapon.modelType !== "distance" && !weapon.shots);
     if (!state.gun || weapon.maxRange == null) {
       els.rangeRing.style.display = "none";
-      els.rangeBadge.textContent = "MAX RANGE —";
+      els.rangeBadge.textContent = weapon.maxRange == null ? "仅测距" : "平地约 " + formatDistance(weapon.maxRange);
       return;
     }
     var map = effectiveMap();
     var widthMeters = map.widthKm * 1000;
     var heightMeters = map.heightKm * 1000;
+    var inner = $("minRing");
+    inner.style.left = (state.gun.x * 100) + "%";
+    inner.style.top = (state.gun.y * 100) + "%";
+    inner.style.width = (weapon.minRange * 2 / widthMeters * 100) + "%";
+    inner.style.height = (weapon.minRange * 2 / heightMeters * 100) + "%";
     els.rangeRing.style.display = "block";
     els.rangeRing.style.left = (state.gun.x * 100) + "%";
     els.rangeRing.style.top = (state.gun.y * 100) + "%";
     els.rangeRing.style.width = (weapon.maxRange * 2 / widthMeters * 100) + "%";
     els.rangeRing.style.height = (weapon.maxRange * 2 / heightMeters * 100) + "%";
-    els.rangeRing.title = weapon.name + " 最大理论射程 " + formatDistance(weapon.maxRange);
-    els.rangeBadge.textContent = "MAX RANGE " + formatDistance(weapon.maxRange);
+    els.rangeRing.title = weapon.name + " 平地参考范围 " + formatDistance(weapon.maxRange);
+    els.rangeBadge.textContent = (weapon.shots || weapon.modelType === "distance" ? "最高档 " : "平地约 ") + formatDistance(weapon.maxRange);
   }
 
   function renderMarkers() {
@@ -420,23 +566,25 @@
     var map = effectiveMap();
     var damageRadii = MortarCalc.getDamageRadii(currentWeapon().id);
     if (state.gun) {
-      var gun = document.createElement("button"); gun.type = "button"; gun.className = "marker gun"; gun.dataset.kind = "gun";
+      var gun = document.createElement("button"); gun.type = "button"; gun.className = "marker gun"; gun.dataset.kind = "gun"; gun.dataset.label = "G";
       gun.setAttribute("aria-label", "炮位，拖动可调整位置"); gun.title = "炮位 · 拖动调整";
       positionMarker(gun, state.gun);
       gun.innerHTML = "<span class=\"marker-glyph\"></span>"; els.markersLayer.appendChild(gun); bindDrag(gun, state.gun, "gun");
     }
     state.targets.forEach(function (target) {
-      var reachable = state.gun ? compute(target).reachable : true;
+      var result = state.gun && compute(target);
+      var reachable = result && !result.outOfRange;
+      var reachText = !result ? "等待炮位" : result.reason || (result.reference ? "仅供参考" : "射程内");
       var rings = createBlastRings(target, map, damageRadii);
       if (rings) els.blastLayer.appendChild(rings);
       var marker = document.createElement("button"); marker.type = "button";
       marker.className = "marker target" + (target.id === state.selectedTargetId ? " selected" : "") + (reachable ? "" : " out-of-range");
-      marker.dataset.kind = "target"; marker.dataset.id = target.id;
-      marker.setAttribute("aria-label", "目标 " + target.id + (reachable ? "，在射程内" : "，超出射程") + (damageRadii ? "，100 伤害半径 " + formatRadius(damageRadii.hundredDamageRadius) + "，25 伤害半径 " + formatRadius(damageRadii.twentyFiveDamageRadius) : ""));
-      marker.title = "目标 " + target.id + (reachable ? " · 射程内" : " · 超出射程") + (damageRadii ? " · 100 伤害 " + formatRadius(damageRadii.hundredDamageRadius) + " · 25 伤害 " + formatRadius(damageRadii.twentyFiveDamageRadius) : "");
+      marker.dataset.kind = "target"; marker.dataset.id = marker.dataset.label = target.id;
+      marker.setAttribute("aria-label", "目标 " + target.id + "，" + reachText + (damageRadii ? "，100 伤害半径 " + formatRadius(damageRadii.hundredDamageRadius) + "，25 伤害半径 " + formatRadius(damageRadii.twentyFiveDamageRadius) : ""));
+      marker.title = "目标 " + target.id + " · " + reachText + (damageRadii ? " · 100 伤害 " + formatRadius(damageRadii.hundredDamageRadius) + " · 25 伤害 " + formatRadius(damageRadii.twentyFiveDamageRadius) : "");
       positionMarker(marker, target);
       marker.innerHTML = "<span class=\"marker-glyph\"></span>";
-      marker.addEventListener("click", function (event) { event.stopPropagation(); state.selectedTargetId = target.id; renderMarkers(); renderSolutions(); saveState(); });
+      marker.addEventListener("click", function (event) { event.stopPropagation(); state.selectedTargetId = target.id; mobileRevealTargetId = target.id; renderMarkers(); renderSolutions(); saveState(); });
       els.markersLayer.appendChild(marker); bindDrag(marker, target, "target", rings);
     });
   }
@@ -445,7 +593,7 @@
     marker.addEventListener("pointerdown", function (event) {
       if (event.pointerType === 'touch' || event.shiftKey || event.button !== 0) return;
       event.stopPropagation(); event.preventDefault(); snapshot();
-      function move(e) { var position = mapPointAt(e.clientX, e.clientY); point.x = position.x; point.y = position.y; positionMarker(marker, point); if (kind === "target") { state.selectedTargetId = marker.dataset.id; marker.classList.toggle("out-of-range", !compute(point).reachable); if (overlay) { overlay.style.left = (point.x * 100) + "%"; overlay.style.top = (point.y * 100) + "%"; } } else renderRange(); renderSolutions(); }
+      function move(e) { var position = mapPointAt(e.clientX, e.clientY); point.x = position.x; point.y = position.y; positionMarker(marker, point); if (kind === "target") { state.selectedTargetId = marker.dataset.id; marker.classList.toggle("out-of-range", compute(point).outOfRange); if (overlay) { overlay.style.left = (point.x * 100) + "%"; overlay.style.top = (point.y * 100) + "%"; } } else renderRange(); renderSolutions(); }
       function up() { window.removeEventListener("pointermove", move); saveState(); renderMarkers(); }
       window.addEventListener("pointermove", move); window.addEventListener("pointerup", up, { once: true });
     });
@@ -454,139 +602,149 @@
   function effectiveMap() { var map = currentMap(); var saved = state.mapScales && state.mapScales[state.mapId]; return Object.assign({}, map, saved || {}); }
   function updateMapScale() {
     var width = Number($("mapWidth").value); var height = Number($("mapHeight").value);
-    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 0.1 || height < 0.1 || width > 100 || height > 100) { render(); return; }
     snapshot(); state.mapScales = state.mapScales || {}; state.mapScales[state.mapId] = { widthKm: width, heightKm: height }; render();
   }
-  function compute(target) { var map = effectiveMap(); return MortarCalc.computeSolution(state.gun || { x: 0, y: 0 }, target, { mapId: state.mapId, weaponId: state.weaponId, mapWidthKm: map.widthKm, mapHeightKm: map.heightKm }); }
-  function renderSolutionsLegacy() {
-    var hasGun = !!state.gun; $("solutionCount").textContent = pad2(state.targets.length); els.solutionsList.innerHTML = ""; els.emptyState.style.display = hasGun && state.targets.length ? "none" : "flex";
-    if (!hasGun) { $("solutionMeta").textContent = "等待放置炮位和目标"; $("totalDistance").textContent = "—"; $("maxDistance").textContent = "—"; return; }
-    var total = 0; var max = 0; state.targets.forEach(function (target) { var solution = compute(target); total += solution.rangeMeters; max = Math.max(max, solution.rangeMeters); var card = document.createElement("article"); card.className = "solution-card" + (target.id === state.selectedTargetId ? " selected" : "") + (solution.reachable ? "" : " unreachable"); card.addEventListener("click", function () { state.selectedTargetId = target.id; renderMarkers(); renderSolutions(); saveState(); }); card.innerHTML = "<div class=\"solution-card-head\"><div class=\"target-label\"><span class=\"target-badge\">" + target.id + "</span>目标 " + target.id + "</div><div class=\"card-actions\"><button class=\"card-icon-btn copy-one\" title=\"复制该目标射击口令\"><i data-lucide=\"copy\"></i></button><button class=\"card-icon-btn delete-one\" title=\"删除该目标\"><i data-lucide=\"x\"></i></button></div></div><div class=\"solution-main\"><div><span class=\"metric-label\">距离</span><span class=\"metric-value\">" + formatDistance(solution.rangeMeters) + "</span></div><div><span class=\"metric-label\">方位角</span><span class=\"metric-value\">" + solution.bearingDeg.toFixed(1) + "° <small>/ " + solution.bearingMils + " mil</small></span></div></div><div class=\"solution-secondary\"><div><span class=\"metric-label\">仰角</span><span class=\"metric-value\">" + (solution.elevationMils == null ? "—" : solution.elevationMils + " mil") + "</span></div><div><span class=\"metric-label\">预计飞行</span><span class=\"metric-value\">" + (solution.flightTimeSeconds == null ? "—" : solution.flightTimeSeconds + " s") + "</span></div><div><span class=\"metric-label\">高度差</span><span class=\"metric-value\">" + (solution.deltaHeightMeters > 0 ? "+" : "") + solution.deltaHeightMeters + " m</span></div></div>" + (!solution.reachable ? "<div class=\"solution-warning\"><i data-lucide=\"triangle-alert\"></i> 超出当前武器射程或理论解不存在</div>" : ""); els.solutionsList.appendChild(card); card.querySelector(".copy-one").addEventListener("click", function (event) { event.stopPropagation(); copyText(formatCall(target, solution)); }); card.querySelector(".delete-one").addEventListener("click", function (event) { event.stopPropagation(); state.selectedTargetId = target.id; deleteSelected(); }); });
-    $("solutionMeta").textContent = state.targets.length + " 个目标 / " + currentWeapon().shortName + " / " + state.layer; $("totalDistance").textContent = formatDistance(total); $("maxDistance").textContent = formatDistance(max); updateCoordinates(); if (window.lucide) window.lucide.createIcons();
+  function compute(target) {
+    var map = effectiveMap();
+    function sampled(point) {
+      return { x: point.x, y: point.y, elevation: (Number(point.elevation) || 0) + (terrain.sample ? terrain.sample(point) : 0) };
+    }
+    return MortarCalc.computeSolution(sampled(state.gun), sampled(target), {
+      mapId: state.mapId, weaponId: state.weaponId, arc: state.arc, mapWidthKm: map.widthKm, mapHeightKm: map.heightKm
+    });
+  }
+
+  function actionButton(label, icon, onClick) {
+    var button = node("button", "card-icon-btn");
+    button.type = "button";
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.innerHTML = '<i data-lucide="' + icon + '"></i>';
+    button.addEventListener("click", function (event) { event.stopPropagation(); onClick(); });
+    return button;
+  }
+
+  function solutionRow(target, solution, mobile) {
+    var selected = target.id === state.selectedTargetId;
+    var row = node("article", (mobile ? "mobile-solution-row" : "solution-card") +
+      (selected ? " selected" : "") + (solution.reason ? " unreachable" : ""));
+    row.dataset.targetId = target.id;
+    var head = node("div", mobile ? "mobile-solution-head" : "solution-card-head");
+    var label = node("div", mobile ? "mobile-target-label" : "target-label");
+    label.append(node("span", "target-badge", target.id), document.createTextNode("目标 " + target.id));
+    var actions = node("div", "card-actions");
+    var copy = actionButton("复制目标 " + target.id + " 射击口令", "copy", function () {
+      copyText(formatCall(target, solution));
+    });
+    var remove = actionButton("删除目标 " + target.id, "x", function () {
+      state.selectedTargetId = target.id; deleteSelected();
+    });
+    actions.append(copy, remove);
+    head.append(label, node("strong", mobile ? "mobile-distance" : "target-distance", formatDistance(solution.rangeMeters)), actions);
+    row.appendChild(head);
+
+    var main = node("div", "solution-main");
+    var facing = solution.facingLabel ? solution.facingDeg : solution.bearingDeg;
+    addMetric(main, solution.facingLabel || "方位角", solution.reason === "炮位与目标重合" ? "—" : facing.toFixed(1) + "°");
+    addMetric(main, solution.sightLabel, solution.sightText);
+    row.appendChild(main);
+    var message = solution.reason || solution.note;
+    if (message) row.appendChild(node("div", "solution-warning", message));
+
+    var secondary = node("div", "solution-secondary");
+    addMetric(secondary, "飞行时间", solution.flightTimeSeconds == null ? "—" : solution.flightTimeSeconds + " s");
+    addMetric(secondary, "目标高差", (solution.deltaHeightMeters > 0 ? "+" : "") + solution.deltaHeightMeters + " m");
+    var height = node("label", mobile ? "mobile-target-height" : "target-height", terrain.sample ? "离地" : "高度");
+    var input = node("input", "target-elevation");
+    input.type = "number"; input.step = "0.1"; input.value = target.elevation || 0;
+    input.setAttribute("aria-label", "目标 " + target.id + (terrain.sample ? " 离地修正（米）" : " 高度（米）"));
+    height.append(input, document.createTextNode("m"));
+    height.addEventListener("click", function (event) { event.stopPropagation(); });
+    input.addEventListener("change", function () {
+      snapshot(); target.elevation = this.valueAsNumber || 0; saveState(); renderMarkers(); renderSolutions();
+    });
+    secondary.appendChild(height);
+    row.appendChild(secondary);
+    if (!mobile) {
+      var radii = MortarCalc.getDamageRadii(solution.weapon.id);
+      if (radii) {
+        var blast = node("div", "blast-metrics");
+        addMetric(blast, "100 伤害半径", formatRadius(radii.hundredDamageRadius));
+        addMetric(blast, "25 伤害半径", formatRadius(radii.twentyFiveDamageRadius));
+        row.appendChild(blast);
+      }
+    }
+    row.addEventListener("click", function () {
+      state.selectedTargetId = target.id; renderMarkers(); renderSolutions(); saveState();
+    });
+    return row;
   }
 
   function renderSolutions() {
-    var hasGun = !!state.gun;
-    $("solutionCount").textContent = pad2(state.targets.length);
-    $("mobileSolutionCount").textContent = pad2(state.targets.length);
-    els.solutionsList.innerHTML = "";
-    els.mobileSolutionsList.innerHTML = "";
-    els.emptyState.style.display = hasGun && state.targets.length ? "none" : "flex";
-    if (!hasGun) {
-      $("solutionMeta").textContent = "等待放置炮位和目标";
-      $("mobileSolutionMeta").textContent = "放置炮位后显示解算";
-      els.mobileSolutionsEmpty.textContent = "先在地图上放置炮位";
-      els.mobileSolutionsEmpty.style.display = "block";
-      $("totalDistance").textContent = "—";
-      $("maxDistance").textContent = "—";
-      mobileRevealTargetId = null;
-      updateCoordinates();
-      return;
-    }
-    els.mobileSolutionsEmpty.style.display = state.targets.length ? "none" : "block";
-    els.mobileSolutionsEmpty.textContent = "标记目标后，距离与方位会显示在这里";
-    var total = 0;
-    var max = 0;
-    state.targets.forEach(function (target) {
+    var hasTargets = !!state.gun && state.targets.length > 0;
+    var meta = currentWeapon().shortName + (currentWeapon().status === "table" ? " 旧射表" : "") + " · " + terrainLabel();
+    $("solutionMeta").textContent = $("mobileSolutionMeta").textContent = meta;
+    $("solutionCount").textContent = $("mobileSolutionCount").textContent = pad2(state.targets.length);
+    $("copySalvoBtn").disabled = $("mobileCopySalvoBtn").disabled = !hasTargets;
+    els.emptyState.style.display = hasTargets ? "none" : "flex";
+    els.mobileSolutionsEmpty.style.display = hasTargets ? "none" : "block";
+    $("emptyTitle").textContent = els.mobileSolutionsEmpty.textContent = state.gun ? "点击地图添加目标" : "先在地图上放置炮位";
+    els.emptyState.querySelector("small").hidden = !!state.gun;
+    var scroll = els.mobileSolutionsList.scrollTop;
+    els.solutionsList.replaceChildren();
+    els.mobileSolutionsList.replaceChildren();
+    var current = null, max = null;
+    if (hasTargets) state.targets.forEach(function (target) {
       var solution = compute(target);
-      total += solution.rangeMeters;
+      if (target.id === state.selectedTargetId) current = solution.rangeMeters;
       max = Math.max(max, solution.rangeMeters);
-      var card = node("article", "solution-card" + (target.id === state.selectedTargetId ? " selected" : "") + (solution.reachable ? "" : " unreachable"));
-      var head = node("div", "solution-card-head");
-      var label = node("div", "target-label");
-      label.appendChild(node("span", "target-badge", target.id));
-      label.appendChild(document.createTextNode("目标 " + target.id));
-      var actions = node("div", "card-actions");
-      var copy = node("button", "card-icon-btn");
-      copy.type = "button"; copy.title = "复制该目标射击口令"; copy.innerHTML = "<i data-lucide=\"copy\"></i>";
-      var remove = node("button", "card-icon-btn");
-      remove.type = "button"; remove.title = "删除该目标"; remove.innerHTML = "<i data-lucide=\"x\"></i>";
-      actions.append(copy, remove); head.append(label, actions); card.appendChild(head);
-      var main = node("div", "solution-main");
-      addMetric(main, "距离", formatDistance(solution.rangeMeters));
-      addMetric(main, "方位角", solution.bearingDeg.toFixed(1) + "° / " + solution.bearingMils + " mil");
-      card.appendChild(main);
-      var secondary = node("div", "solution-secondary");
-      addMetric(secondary, "仰角", solution.elevationMils == null ? "—" : solution.elevationMils + " mil");
-      addMetric(secondary, "预计飞行", solution.flightTimeSeconds == null ? "—" : solution.flightTimeSeconds + " s");
-      addMetric(secondary, "高度差", (solution.deltaHeightMeters > 0 ? "+" : "") + solution.deltaHeightMeters + " m");
-      card.appendChild(secondary);
-      var damageRadii = MortarCalc.getDamageRadii(currentWeapon().id);
-      if (damageRadii) {
-        var blastMetrics = node("div", "blast-metrics");
-        addMetric(blastMetrics, "100 伤害半径", formatRadius(damageRadii.hundredDamageRadius));
-        addMetric(blastMetrics, "25 伤害半径", formatRadius(damageRadii.twentyFiveDamageRadius));
-        card.appendChild(blastMetrics);
-      }
-      var height = node("label", "target-height", "目标高度");
-      var heightInput = node("input", "target-elevation");
-      heightInput.type = "number"; heightInput.min = "-500"; heightInput.max = "500"; heightInput.step = "1";
-      heightInput.value = target.elevation || 0; heightInput.setAttribute("aria-label", "目标 " + target.id + " 高度");
-      height.append(heightInput, document.createTextNode(" m")); card.appendChild(height);
-      if (!solution.reachable) card.appendChild(node("div", "solution-warning", "超出当前武器射程或理论解不存在"));
-      card.addEventListener("click", function () { state.selectedTargetId = target.id; renderMarkers(); renderSolutions(); saveState(); });
-      copy.addEventListener("click", function (event) { event.stopPropagation(); copyText(formatCall(target, solution)); });
-      remove.addEventListener("click", function (event) { event.stopPropagation(); state.selectedTargetId = target.id; deleteSelected(); });
-      heightInput.addEventListener("click", function (event) { event.stopPropagation(); });
-      heightInput.addEventListener("change", function (event) { event.stopPropagation(); target.elevation = Number(this.value) || 0; saveState(); renderSolutions(); });
-      els.solutionsList.appendChild(card);
-
-      var mobileRow = node("article", "mobile-solution-row" + (target.id === state.selectedTargetId ? " selected" : "") + (solution.reachable ? "" : " unreachable"));
-      mobileRow.dataset.targetId = target.id;
-      var mobileHead = node("div", "mobile-solution-head");
-      var mobileLabel = node("div", "mobile-target-label");
-      mobileLabel.appendChild(node("span", "target-badge", target.id));
-      mobileLabel.appendChild(node("span", "", "目标 " + target.id));
-      mobileHead.appendChild(mobileLabel);
-      mobileHead.appendChild(node("strong", "mobile-distance", formatDistance(solution.rangeMeters)));
-      var mobileActions = node("div", "card-actions");
-      var mobileCopy = node("button", "card-icon-btn");
-      mobileCopy.type = "button"; mobileCopy.title = "复制目标 " + target.id + " 射击口令"; mobileCopy.setAttribute("aria-label", mobileCopy.title); mobileCopy.innerHTML = "<i data-lucide=\"copy\"></i>";
-      var mobileRemove = node("button", "card-icon-btn");
-      mobileRemove.type = "button"; mobileRemove.title = "删除目标 " + target.id; mobileRemove.setAttribute("aria-label", mobileRemove.title); mobileRemove.innerHTML = "<i data-lucide=\"x\"></i>";
-      mobileActions.append(mobileCopy, mobileRemove); mobileHead.appendChild(mobileActions); mobileRow.appendChild(mobileHead);
-      var mobileValues = node("div", "mobile-solution-values");
-      mobileValues.appendChild(node("span", "mobile-bearing", "方位 " + solution.bearingDeg.toFixed(1) + "° · " + solution.bearingMils + " mil"));
-      mobileValues.appendChild(node("span", "mobile-range-state", solution.reachable ? "射程内" : "超射程"));
-      mobileRow.appendChild(mobileValues);
-      var mobileDetails = node("div", "mobile-solution-details");
-      mobileDetails.appendChild(node("span", "", "仰角 " + (solution.elevationMils == null ? "—" : solution.elevationMils + " mil") + " · " + (solution.flightTimeSeconds == null ? "—" : solution.flightTimeSeconds + " s")));
-      var mobileHeight = node("label", "mobile-target-height", "高程");
-      var mobileHeightInput = node("input", "target-elevation");
-      mobileHeightInput.type = "number"; mobileHeightInput.min = "-500"; mobileHeightInput.max = "500"; mobileHeightInput.step = "1";
-      mobileHeightInput.value = target.elevation || 0; mobileHeightInput.setAttribute("aria-label", "目标 " + target.id + " 高程（米）");
-      mobileHeight.append(mobileHeightInput, document.createTextNode("m")); mobileDetails.appendChild(mobileHeight); mobileRow.appendChild(mobileDetails);
-      mobileRow.addEventListener("click", function () { state.selectedTargetId = target.id; renderMarkers(); renderSolutions(); saveState(); });
-      mobileCopy.addEventListener("click", function (event) { event.stopPropagation(); copyText(formatCall(target, solution)); });
-      mobileRemove.addEventListener("click", function (event) { event.stopPropagation(); state.selectedTargetId = target.id; deleteSelected(); });
-      mobileHeightInput.addEventListener("click", function (event) { event.stopPropagation(); });
-      mobileHeightInput.addEventListener("change", function (event) { event.stopPropagation(); target.elevation = Number(this.value) || 0; saveState(); renderSolutions(); });
-      els.mobileSolutionsList.appendChild(mobileRow);
+      els.solutionsList.appendChild(solutionRow(target, solution, false));
+      els.mobileSolutionsList.appendChild(solutionRow(target, solution, true));
     });
-    $("solutionMeta").textContent = state.targets.length + " 个目标 / " + currentWeapon().shortName + " / " + state.layer;
-    $("mobileSolutionMeta").textContent = currentWeapon().shortName + " · " + state.layer;
-    $("totalDistance").textContent = formatDistance(total);
+    $("totalDistance").textContent = formatDistance(current);
     $("maxDistance").textContent = formatDistance(max);
-    updateCoordinates();
+    updateStatus();
     if (window.lucide) window.lucide.createIcons();
+    els.mobileSolutionsList.scrollTop = scroll;
     if (mobileRevealTargetId) {
-      var newRow = els.mobileSolutionsList.querySelector('[data-target-id="' + mobileRevealTargetId + '"]');
-      if (newRow && window.matchMedia("(max-width: 860px)").matches) {
-        var listBounds = els.mobileSolutionsList.getBoundingClientRect();
-        var rowBounds = newRow.getBoundingClientRect();
-        var rowTop = els.mobileSolutionsList.scrollTop + rowBounds.top - listBounds.top;
-        els.mobileSolutionsList.scrollTop = Math.max(0, rowTop + newRow.offsetHeight - els.mobileSolutionsList.clientHeight);
-      }
+      var list = window.matchMedia("(max-width: 860px)").matches ? els.mobileSolutionsList : els.solutionsList;
+      var row = list.querySelector('[data-target-id="' + mobileRevealTargetId + '"]');
+      if (row) row.scrollIntoView({ block: "nearest" });
       mobileRevealTargetId = null;
     }
   }
 
-  function formatCall(target, solution) { return "目标 " + target.id + " · " + solution.bearingMils + " mil · 仰角 " + (solution.elevationMils == null ? "—" : solution.elevationMils + " mil") + " · " + formatDistance(solution.rangeMeters); }
-  function copySalvo() { if (!state.gun || !state.targets.length) return; copyText(state.targets.map(function (target) { return formatCall(target, compute(target)); }).join("\n")); }
-  function copyText(text) { Platform.copyText(text).catch(function () { window.alert('复制失败，请重试。'); }); }
-  function updateCoordinates() { if (!state.gun) { $("gunCoord").textContent = "GUN —"; return; } $("gunCoord").textContent = "GUN " + formatGrid(state.gun); var target = state.targets.find(function (t) { return t.id === state.selectedTargetId; }); $("targetCoord").textContent = target ? "TARGET " + formatGrid(target) : "TARGET —"; }
-  function formatGrid(point) { return String(Math.round(point.x * 1000)).padStart(3, "0") + "/" + String(Math.round(point.y * 1000)).padStart(3, "0"); }
-  function updateStatus() { var mode = state.mode === "gun" ? "放置炮位" : "添加目标"; $("statusText").textContent = mode + " / " + currentMap().name + " / " + state.layer; $("coordReadout").textContent = state.selectedTargetId ? "TARGET " + state.selectedTargetId + " / " + formatGrid(state.targets.find(function (t) { return t.id === state.selectedTargetId; }) || state.gun || { x: 0, y: 0 }) : "X 000 / Y 000"; }
+  function formatCall(target, solution) {
+    var text = MortarCalc.formatCall(target.id, solution);
+    if (solution.reachable && terrain.status !== "ready") text += " · " + terrainLabel();
+    return text;
+  }
+  function copySalvo() {
+    if (!state.gun || !state.targets.length) return;
+    copyText(state.targets.map(function (target) { return formatCall(target, compute(target)); }).join("\n"));
+  }
+  var copyTimer;
+  function copyText(text) {
+    Platform.copyText(text).then(function () {
+      $("statusText").textContent = "已复制到剪贴板";
+      clearTimeout(copyTimer); copyTimer = setTimeout(updateStatus, 1800);
+    }).catch(function () { window.alert("复制失败，请重试。"); });
+  }
+
+  function formatGrid(point) { return MortarCalc.formatGrid(point, effectiveMap()); }
+  function updateStatus() {
+    var target = state.targets.find(function (t) { return t.id === state.selectedTargetId; });
+    var mode = state.mode === "gun" ? "放置炮位" : "添加目标";
+    $("gunCoord").textContent = state.gun ? "炮位 " + formatGrid(state.gun) : "炮位 —";
+    $("targetCoord").textContent = target ? "目标 " + target.id + " " + formatGrid(target) : "目标 —";
+    $("statusText").textContent = mode + " / " + currentMap().name + " / " + terrainLabel();
+    $("coordReadout").textContent = target ? $("targetCoord").textContent : $("gunCoord").textContent;
+    $("gridPlace").textContent = state.mode === "gun" ? "设炮位" : "加目标";
+    $("mapInstruction").textContent = !state.gun ? "点击放置炮位，再点目标" :
+      (state.mode === "gun" ? "点击移动炮位" : "点击添加目标，拖动标记微调");
+  }
+
   function importMap(event) { var file = event.target.files && event.target.files[0]; if (!file) return; var reader = new FileReader(); reader.onload = function () { state.image = reader.result; state.imageUrl = null; render(); }; reader.readAsDataURL(file); event.target.value = ""; }
   function loadMapUrl() {
     var value = $("mapUrlInput").value.trim();
@@ -602,7 +760,7 @@
       window.alert("请输入可访问的 http(s) 地图图片地址。");
     }
   }
-  function exportPlan() { var payload = { version: 1, exportedAt: new Date().toISOString(), app: "SQD / FIRE CONTROL", mapId: state.mapId, layer: state.layer, weaponId: state.weaponId, gunElevation: state.gunElevation, mapScales: state.mapScales || {}, imageUrl: state.imageUrl || null, gun: state.gun, targets: state.targets }; Platform.savePlan(JSON.stringify(payload, null, 2)).catch(function () { window.alert('导出失败，请重试。'); }); }
+  function exportPlan() { var payload = { version: 2, autoHeight: state.autoHeight, arc: state.arc, exportedAt: new Date().toISOString(), app: "SQD / FIRE CONTROL", mapId: state.mapId, layer: state.layer, weaponId: state.weaponId, gunElevation: state.gunElevation, mapScales: state.mapScales || {}, imageUrl: state.imageUrl || null, gun: state.gun, targets: state.targets }; Platform.savePlan(JSON.stringify(payload, null, 2)).catch(function () { window.alert('导出失败，请重试。'); }); }
   function importPlan(event) {
     var file = event.target.files && event.target.files[0];
     if (!file) return;
@@ -618,11 +776,26 @@
         state.zoom = 1; state.panX = 0; state.panY = 0;
         state.mapScales = {};
         MortarCalc.maps.forEach(function (map) { var scale = plan.mapScales && plan.mapScales[map.id]; if (scale && Number(scale.widthKm) > 0 && Number(scale.widthKm) <= 100 && Number(scale.heightKm) > 0 && Number(scale.heightKm) <= 100) state.mapScales[map.id] = { widthKm: Number(scale.widthKm), heightKm: Number(scale.heightKm) }; });
-        state.gun = plan.gun || null; state.targets = plan.targets; state.selectedTargetId = state.targets.length ? state.targets[0].id : null; state.image = null; state.imageUrl = typeof plan.imageUrl === "string" ? plan.imageUrl : null; render();
+        state.autoHeight = plan.version >= 2 && plan.autoHeight === true;
+        state.arc = validArc(plan.arc);
+        state.gun = plan.gun ? { x: +plan.gun.x, y: +plan.gun.y, elevation: state.gunElevation } : null;
+        state.mode = state.gun ? "target" : "gun";
+        state.targets = plan.targets.map(function (point) {
+          return { id: point.id, x: +point.x, y: +point.y, elevation: Number(point.elevation) || 0 };
+        });
+        state.selectedTargetId = state.targets.length ? state.targets[0].id : null;
+        state.image = null;
+        state.imageUrl = typeof plan.imageUrl === "string" && /^https?:\/\//i.test(plan.imageUrl) ? plan.imageUrl : null;
+        render();
       } catch (e) { window.alert("无法读取此火力计划文件。"); }
     };
     reader.readAsText(file); event.target.value = "";
   }
-  function resetPlan() { snapshot(); state.gun = null; state.targets = []; state.selectedTargetId = null; state.image = null; state.imageUrl = null; render(); }
+  function clearMarkers() {
+    $("gridInput").value = "";
+    $("gridHelp").textContent = "定位到格子中心，小键盘 7 在左上角。";
+    state.gun = null; state.gunElevation = 0; state.targets = []; state.selectedTargetId = null; state.mode = "gun";
+  }
+  function resetPlan() { snapshot(); clearMarkers(); state.image = null; state.imageUrl = null; render(); }
   document.addEventListener("DOMContentLoaded", init);
 })();

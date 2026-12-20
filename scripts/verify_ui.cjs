@@ -6,10 +6,8 @@ const puppeteer = require(process.env.PUPPETEER_MODULE || path.join(process.env.
 const root = path.resolve(__dirname, '..');
 const output = path.join(root, 'build/verification');
 fs.mkdirSync(output, { recursive: true });
-const mapDir = path.join(root, 'map-assets');
-const localMapCount = fs.existsSync(mapDir) ? fs.readdirSync(mapDir).filter(file => file.endsWith('.webp')).length : 0;
-assert.ok(localMapCount === 0 || localMapCount === 53, `Expected 0 or 53 local maps, got ${localMapCount}`);
-const hasOfflineMaps = localMapCount === 53;
+const { mapIds, weaponIds, localMapIds, localHeightmapIds } = require('./catalog.cjs').readCatalog();
+const hasOfflineMaps = localMapIds.length > 0;
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 (async () => {
   const browser = await puppeteer.launch({ executablePath: process.env.EDGE_PATH || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true });
@@ -22,17 +20,20 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     await page.goto(pathToFileURL(path.join(root, 'index.html')).href);
     const maps = await page.evaluate(() => MortarCalc.maps.map(map => map.id));
-    assert.equal(maps.length, 53);
+    assert.deepEqual(maps, mapIds);
+    assert.equal(await page.title(), 'SQD / FIRE CONTROL');
+    assert.equal(await page.$$eval('#weaponSelect option', items => items.length), weaponIds.length);
+    assert.equal((await state()).gun, null);
     if (hasOfflineMaps) {
       await page.waitForFunction(() => document.querySelector('#mapRaster').naturalWidth > 0);
       for (const id of maps) {
         await page.select('#mapSelect', id);
         await page.waitForFunction(id => document.querySelector('#mapRaster').src.includes('/' + id + '.webp') && document.querySelector('#mapRaster').complete && document.querySelector('#mapRaster').naturalWidth > 0, {}, id);
       }
-      console.log('PASS all 53 map selections load while offline');
+      console.log('PASS all catalog map selections load while offline');
       await page.select('#mapSelect', 'al-basrah');
     } else {
-      console.log('PASS all 53 map definitions; local image assets are intentionally omitted');
+      console.log('PASS all catalog map definitions; local image assets are intentionally omitted');
     }
     for (const width of [360, 390, 768]) {
       await page.setViewport({ width, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
@@ -45,12 +46,22 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     }
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     await pause(100);
-    await page.click('#targetModeBtn');
+    const tapMap = async (fx, fy) => {
+      const r = await (await page.$('#mapStage')).boundingBox();
+      await page.touchscreen.tap(r.x + r.width * fx, r.y + r.height * fy);
+    };
+    const beforePlacement = await (await page.$('#mapStage')).boundingBox();
+    await tapMap(.42, .44);
+    assert.equal((await state()).mode, 'target', 'first tap sets gun and switches to target placement');
+    await tapMap(.58, .48);
+    assert.equal((await state()).targets.length, 1);
     let box = await page.$eval('#mapStage', el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; });
     const x = box.x + box.width * 0.24, y = box.y + box.height * 0.26;
     let before = await state();
     await page.touchscreen.tap(x, y);
     assert.equal((await state()).targets.length, before.targets.length + 1, 'tap adds exactly one target');
+    await pause(100);
+    assert.deepEqual(await (await page.$('#mapStage')).boundingBox(), beforePlacement, 'map stays fixed across multiple taps');
     assert.equal(await page.$eval('body', el => el.dataset.mobilePanel), 'map', 'solutions stay on the map panel');
     assert.equal(await page.$('[data-panel="solutions"]'), null, 'no separate mobile target-list tab');
     const newTargetId = (await state()).selectedTargetId;
@@ -68,7 +79,7 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     await page.click('.mobile-solution-row[data-target-id="' + newTargetId + '"] button[aria-label^="删除"]');
     assert.equal((await state()).targets.some(target => target.id === newTargetId), false, 'inline target delete works');
     box = await page.$eval('#mapStage', el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; });
-    const panX = box.x + box.width * 0.35, panY = box.y + box.height * 0.35;
+    const panX = box.x + box.width * 0.1, panY = box.y + box.height * 0.64;
     const cdp = await page.createCDPSession();
     const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([id, x, y]) => ({ id, x, y, radiusX: 3, radiusY: 3 })) });
     before = await state();
@@ -104,6 +115,20 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     centers.forEach(delta => assert.ok(Math.abs(delta) < 0.1, 'damage ring stays centered'));
     await page.screenshot({ path: path.join(output, 'android-mobile-map.png') });
     await page.click('[data-panel="setup"]');
+    await page.select('#weaponSelect', 'btr4-ags');
+    await page.click('[data-panel="map"]');
+    assert.match(await page.$eval('.mobile-solution-row', el => el.innerText), /°\d{2}′/);
+    await page.click('#mobileCopySalvoBtn');
+    const call = await page.evaluate(() => window.__copiedCall);
+    assert.match(call, /方位 .*°.*仰角 .*°\d{2}′/);
+    assert.doesNotMatch(call, /mil/);
+    await page.click('[data-panel="setup"]');
+    await page.select('#weaponSelect', 'tech-mortar');
+    await page.click('[data-panel="map"]');
+    const degreeText = await page.$eval('.mobile-solution-row', el => el.innerText);
+    assert.match(degreeText, /仰角\s*\d+\.\d°/);
+    assert.doesNotMatch(degreeText, /mil/);
+    await page.click('[data-panel="setup"]');
     await page.select('#weaponSelect', 'mortar-table-squ');
     await page.click('[data-panel="map"]');
     assert.ok(await page.$eval('#mobileSolutionsList', el => el.getBoundingClientRect().height > 0));
@@ -118,6 +143,7 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     await input.uploadFile(planPath);
     await page.waitForFunction(() => document.querySelector('#solutionCount').textContent === '25');
     assert.equal((await state()).layer, 'basemap', 'legacy layer imports into offline basemap');
+    assert.equal((await state()).autoHeight, false, 'v1 plans preserve manual heights');
     if (hasOfflineMaps) await page.waitForFunction(() => document.querySelector('#mapRaster').naturalWidth > 0);
     await page.click('#targetModeBtn');
     const tapBox = await page.$eval('#mapStage', el => { const r = el.getBoundingClientRect(); return { x: r.x + r.width * .1, y: r.y + r.height * .1 }; });
@@ -137,6 +163,12 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     await page.click('#exportBtn');
     assert.equal(exported.targets.length, 26, 'export includes all targets');
     assert.equal(exported.mapId, plan.mapId);
+    assert.equal(exported.version, 2);
+    assert.equal(exported.autoHeight, false);
+    await page.click('[data-panel="setup"]');
+    await page.click('#useCurrentMortar');
+    assert.equal((await state()).weaponId, 'mortar');
+    await page.click('[data-panel="map"]');
     console.log('PASS plan import/export, legacy layer compatibility and 26-target limit');
     console.log('PASS mobile layouts, tap, pan, pinch, 5px glyphs, marker drag/ring center, persistence');
     await page.setViewport({ width: 1440, height: 960, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
@@ -147,7 +179,75 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     await page.mouse.wheel({ deltaY: -400 });
     await pause(100);
     assert.ok((await state()).zoom > 1, 'desktop wheel zooms');
+    await page.select('#mapSelect', 'oskil-river');
+    assert.equal((await state()).gun, null);
+    await page.click('#undoBtn');
+    assert.equal((await state()).targets.length, 26);
+    await page.select('#mapSelect', 'oskil-river');
+    await page.select('#weaponSelect', 'bm21');
+    if (hasOfflineMaps) await page.waitForFunction(() => document.querySelector('#mapRaster').naturalWidth > 0);
+    const r = await (await page.$('#mapStage')).boundingBox();
+    await page.mouse.click(r.x + r.width * .28, r.y + r.height * .58);
+    await page.mouse.click(r.x + r.width * .57, r.y + r.height * .46);
+    await page.mouse.click(r.x + r.width * .72, r.y + r.height * .34);
+    assert.equal((await state()).targets.length, 2);
+    await page.select('#arcSelect', 'high');
+    await page.evaluate(() => { window.Platform.copyText = value => { window.__copiedCall = value; return Promise.resolve(); }; });
+    await page.click('#copySalvoBtn');
+    const desktopCall = await page.evaluate(() => window.__copiedCall);
+    assert.match(desktopCall, /高弹道/);
+    assert.doesNotMatch(desktopCall, /mil/);
+    assert.equal(desktopCall.split('\n').length, 2);
+    await page.select('#arcSelect', 'auto');
     await page.screenshot({ path: path.join(output, 'windows-desktop.png') });
+    await page.click('#resetBtn');
+    for (const kp of ['A01-7-5', 'D01-7-5']) {
+      await page.type('#gridInput', kp);
+      await page.click('#gridPlace');
+    }
+    assert.equal(await page.$eval('.target-distance', n => n.textContent), '900 m');
+    assert.equal((await state()).targets.length, 1);
+    await page.select('#mapSelect', 'ryloth');
+    assert.ok(await page.$eval('#layerSelect', el => el.disabled));
+    assert.ok(await page.$eval('#autoHeight', el => el.disabled));
+    if (localHeightmapIds.includes('oskil-river')) {
+      // Simulate a local web server to test origin-clean canvas reads and online fallback
+      // without changing Chromium's file:// security settings.
+      await page.setOfflineMode(false);
+      await page.setRequestInterception(true);
+      page.on('request', request => {
+        const url = new URL(request.url());
+        const file = path.join(root, url.pathname);
+        if (url.origin === 'http://127.0.0.1:4173' && fs.existsSync(file) && fs.statSync(file).isFile()) {
+          const types = { '.html':'text/html', '.js':'application/javascript', '.css':'text/css', '.png':'image/png', '.webp':'image/webp' };
+          return request.respond({ contentType: types[path.extname(file)], body: fs.readFileSync(file) });
+        }
+        return request.abort();
+      });
+      await page.goto('http://127.0.0.1:4173/index.html');
+      await page.select('#mapSelect', 'oskil-river');
+      await page.waitForSelector('#terrainStatus[data-state="ready"]');
+      const box = await (await page.$('#mapStage')).boundingBox();
+      await page.mouse.click(box.x + box.width * .36, box.y + box.height * .62);
+      await page.mouse.click(box.x + box.width * .58, box.y + box.height * .45);
+      const delta = () => page.$eval('.solution-secondary > div:nth-child(2) .metric-value', el => el.textContent);
+      const terrainDelta = await delta();
+      assert.notEqual(terrainDelta, '0 m');
+      await page.click('#autoHeight');
+      assert.equal(await delta(), '0 m');
+      await page.click('#autoHeight');
+      await page.waitForSelector('#terrainStatus[data-state="ready"]');
+      assert.equal(await delta(), terrainDelta);
+      await page.select('#weaponSelect', 'btr4-ags');
+      await page.screenshot({ path: path.join(output, 'oskil-terrain.png') });
+      await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+      await page.click('[data-panel="setup"]');
+      await page.select('#weaponSelect', 'tech-mortar');
+      await page.click('[data-panel="map"]');
+      await pause(250);
+      await page.screenshot({ path: path.join(output, 'oskil-mobile.png') });
+      console.log('PASS Oskil terrain, manual override and restoration:', terrainDelta);
+    }
     assert.deepEqual(errors, [], 'no JavaScript runtime errors');
     console.log('PASS desktop wheel zoom and no runtime errors');
     fs.writeFileSync(path.join(output, 'ui-result.json'), JSON.stringify({ passed: true, maps: maps.length, viewportWidths: [360, 390, 768, 1440], errors }, null, 2));

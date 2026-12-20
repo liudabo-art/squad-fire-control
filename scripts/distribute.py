@@ -4,20 +4,38 @@ import hashlib, json, shutil, subprocess, zipfile
 ROOT = Path(__file__).resolve().parents[1]
 DEST = ROOT / 'release/distribute'
 VERSION = json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))['version']
+CATALOG = json.loads(subprocess.check_output(['node', str(ROOT / 'scripts/catalog.cjs')], cwd=ROOT))
+MAP_COUNT = len(CATALOG['mapIds'])
+OFFICIAL_COUNT = CATALOG['officialMapCount']
+LOCAL_MAP_COUNT = len(CATALOG['localMapIds'])
+LOCAL_HEIGHT_COUNT = len(CATALOG['localHeightmapIds'])
 SHARED = ['index.html', 'app.js', 'styles.css', 'mortar-calculator.js', 'platform.js', 'THIRD-PARTY-NOTICES.txt']
 SHARED += [p.relative_to(ROOT).as_posix() for folder in ['map-assets', 'vendor', 'licenses'] for p in (ROOT / folder).rglob('*') if p.is_file()]
 def digest(file):
     with file.open('rb') as stream: return hashlib.file_digest(stream, 'sha256').hexdigest()
 apk = ROOT / f'release/android/SQD-Fire-Control-{VERSION}-Android.apk'
 with zipfile.ZipFile(apk) as archive:
+    for name in ['AndroidManifest.xml', 'classes.dex']:
+        if not archive.getinfo(name).file_size:
+            raise RuntimeError(f'Incomplete APK: {name}')
     for name in SHARED:
-        assert archive.read('assets/web/' + name) == (ROOT / name).read_bytes(), f'Stale APK asset: {name}'
-    assert len([n for n in archive.namelist() if n.startswith('assets/web/map-assets/') and n.endswith('.webp')]) == 53
+        if archive.read('assets/web/' + name) != (ROOT / name).read_bytes():
+            raise RuntimeError(f'Stale APK asset: {name}')
+    expected = sorted('assets/web/' + name for name in SHARED if name.startswith('map-assets/'))
+    packaged = sorted(name for name in archive.namelist() if name.startswith('assets/web/map-assets/') and not name.endswith('/'))
+    if expected != packaged:
+        raise RuntimeError('APK basemaps and heightmaps must match local assets')
 subprocess.run(['node', str(ROOT / 'scripts/verify_asar.cjs')], cwd=ROOT, check=True)
 DEST.mkdir(parents=True, exist_ok=True)
 files = [apk] + [ROOT / f'release/windows/SQD-Fire-Control-{VERSION}-Windows-x64-{kind}.exe' for kind in ['Setup', 'Portable']]
 for file in files:
-    assert file.stat().st_size > 100_000_000, f'Incomplete package: {file}'
+    # The online-only build can be much smaller than a bundle with local maps.
+    if LOCAL_MAP_COUNT and file.stat().st_size <= 100_000_000:
+        raise RuntimeError(f'Incomplete package: {file}')
+    if file.suffix == '.exe':
+        with file.open('rb') as stream:
+            if stream.read(2) != b'MZ':
+                raise RuntimeError(f'Invalid Windows executable: {file}')
     shutil.copy2(file, DEST / file.name)
 shutil.copy2(ROOT / 'THIRD-PARTY-NOTICES.txt', DEST / 'THIRD-PARTY-NOTICES.txt')
 shutil.copytree(ROOT / 'licenses', DEST / 'licenses', dirs_exist_ok=True)
@@ -33,22 +51,23 @@ Android 手机：打开 Android.apk 安装。如果系统询问，允许当前�
 Windows 10/11 x64：推荐运行 Windows-x64-Setup.exe，安装器会创建开始菜单与桌面快捷方式。无需安装环境。
 Windows 免安装：Windows-x64-Portable.exe 双击即可运行，首次解包需等待数秒。两个 Windows 文件任选一个。
 
-包含 53 张离线地图底图（25 原版、28 模组）与 28 种武器/弹药选项；300 米网格、方位角/密位、多目标、射程圈、伤害边界圈。
-手机：单指拖动地图，双指缩放；点击放置标记，拖动标记修正位置。距离、方位角/密位、射程状态和高程修正在地图页下方即时显示；“设置”切换武器。最多 26 个目标。
-电脑：鼠标滚轮缩放，Shift+拖动平移。右侧目标列表可独立滚动。
-地图上可见落点为 5×5 屏幕逻辑像素；伤害圈随地图比例缩放。
+支持 {MAP_COUNT} 张地图（{OFFICIAL_COUNT} 张原版、{MAP_COUNT - OFFICIAL_COUNT} 张模组）和 {len(CATALOG['weaponIds'])} 种武器或弹药选项。本包包含 {LOCAL_MAP_COUNT} 张离线底图与 {LOCAL_HEIGHT_COUNT} 张离线高程数据图。
+选择游戏内对应的地图和武器。第一次点击地图放置炮位，之后点击添加目标，拖动标记可以修正位置。按结果中标注的单位读取方位和仰角，注意射程提示。
+手机上用单指拖动地图，双指缩放。在“设置”中切换武器，在地图下方查看目标数据。
+电脑上用滚轮缩放，按住 Shift 拖动平移。右侧目标列表可独立滚动。
 
-普通底图、图标和计算可离线使用。地形/高程图及自定义网络图片需要联网。地图圈与弹道使用现有社区数据，不自动采样地形；游戏更新后的数据差异需后续校准。
+{len(CATALOG['heightmapIds'])} 张地图支持自动采样地面高差。未随包提供的底图或高程数据会尝试联网加载。高程不可用时，请手动填写炮位和目标高度。地图中的地形图、高程图图层和自定义网络图片需要联网。
+烟雾弹借用同炮高爆弹模型。榴弹射表仅供平地参考，已给出面向或背向时应朝的方位。标有仅测距的武器不提供射角。地图和弹道参数来自社区，游戏更新或模组改动可能造成偏差。请在游戏内核对瞄具和落点。
 计划自动保存于本设备。需要迁移或跨设备使用时，先导出 JSON，再在另一设备导入。卸载 Android 应用会移除其本地数据，请先导出重要计划。
 
 Windows 版本没有商业代码签名证书，系统可能显示未知发布者。核对文件来源和 SHA256SUMS.txt 后再决定是否运行。
 免费、非商业使用；分享时保留作者、来源和许可证。地图素材权利归 Offworld Industries 与相应模组作者。详见 THIRD-PARTY-NOTICES.txt 与 licenses/。
-这些安装包可从 GitHub Releases 下载：Android 用户选择 Android APK；Windows 用户选择 x64 安装版或免安装版。分享安装包时同时提供 SHA256SUMS.txt、THIRD-PARTY-NOTICES.txt 和 licenses/。切勿分享 Android 签名私钥或凭据。
+请核对安装包版本与来源。分享安装包时同时提供 SHA256SUMS.txt、THIRD-PARTY-NOTICES.txt 和 licenses/。切勿分享 Android 签名私钥或凭据。
 '''
 (DEST / '安装说明.txt').write_text(readme, encoding='utf-8-sig')
 shutil.copy2(DEST / '安装说明.txt', DEST / 'Installation-Guide-zh-CN.txt')
 checksums = [f'{digest(p)}  {p.relative_to(DEST).as_posix()}' for p in sorted(DEST.rglob('*')) if p.is_file() and p.name != 'SHA256SUMS.txt']
 (DEST / 'SHA256SUMS.txt').write_text('\n'.join(checksums) + '\n', encoding='utf-8')
-print('Verified all shared assets and 53 maps in each package.')
+print(f'Verified all shared assets, {LOCAL_MAP_COUNT} basemaps and {LOCAL_HEIGHT_COUNT} heightmaps in APK and ASAR.')
 for file in files: print(f'{file.name}: {file.stat().st_size / 1024**2:.1f} MiB')
 print(DEST)

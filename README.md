@@ -2,29 +2,57 @@
 
 Squad 游戏间接火力计算器，提供 Android APK、Windows 安装版和免安装版，也可直接使用网页版本。
 
-## 下载
+[1.1.0 下载与校验](https://github.com/liudabo-art/squad-fire-control/releases/tag/v1.1.0) · [Android APK](https://github.com/liudabo-art/squad-fire-control/releases/download/v1.1.0/SQD-Fire-Control-1.1.0-Android.apk) · [Windows 安装版](https://github.com/liudabo-art/squad-fire-control/releases/download/v1.1.0/SQD-Fire-Control-1.1.0-Windows-x64-Setup.exe) · [Windows 免安装版](https://github.com/liudabo-art/squad-fire-control/releases/download/v1.1.0/SQD-Fire-Control-1.1.0-Windows-x64-Portable.exe)
+
+## 1.1.0 · 适配 Squad 10.7
+
+- 新增 Oskil River（奥斯基尔河），共 26 张原版图和 28 张模组图。原版图和部分模组图支持地形图、高程图图层。只有底图的地图会自动禁用图层切换。
+- 对照 1.0.1 离线包，更新了 Black Coast、Goose Bay、Gorodok、Manicouagan（列表名 Manic-5）和 Yehorivka 的底图。[Squad 10.7 更新说明](https://www.joinsquad.com/updates/squad-10-7-release-notes)提到了 Goose Bay 小地图过亮的修复。
+- 新计划默认用阵地迫击炮、自动地形高差。旧计划保留武器和手动高度。使用旧射表时，可在设置中点“切换到原版阵地迫击炮”。如开启自动高程，请把原先填写的海拔改成离地修正。
+- 49 个选项中有 26 个社区弹道模型、2 个共用模型的烟雾弹估算、5 个历史射表、10 个榴弹曲射档位表及 6 个测距或机瞄参考。后两类不输出推算仰角。
+- 手机与电脑显示相同的方位和瞄具读数。不能解算时，结果与复制口令会说明原因。支持手动选择部分武器的高低弹道，自动模式先尝试默认弹道。
+
+## 快速使用
+
+1. 选择游戏地图、武器和弹种。第一次点地图放炮位，接下来每次点击添加一个目标，最多 26 个。点击“放置炮位”可重新选点。切图会清空标记，可立即撤销。
+2. 也可以输入 `G06-8-9` 这样的坐标。主格 300 米，下一级 100 米，再下一级约 33.3 米。小键盘 7 在左上，1 在左下。输入坐标定位到格子中心，报点不够精细时可放大后拖动。
+3. 确认结果栏显示“地形高差”或“手动高差”。自动模式下，处于地面时离地修正填 0，屋顶、桥面按需修正。手动模式下，两端高度必须采用相同基准。
+4. 先读方位角，再按对应瞄具调节。电脑滚轮缩放、Shift 拖动平移，G / T 切换放置模式。手机单指拖动，双指缩放，在“设置”中切换武器。绿圈表示平地参考范围，红色内圈表示有明确下限的最小射程。
+
+| 武器或瞄具 | 读数与限制 |
+| --- | --- |
+| M252 / 2B14、GC 迫击炮、MO120RTF1 | 方位用度，仰角用整数 mil，一整圈为 6400 mil |
+| 皮卡迫击炮、M121、UB-32、BM-21、Hell Cannon、Mk19 RWS 等 | 仰角保留 0.1°。皮卡迫击炮已计入瞄具偏移，无需再减 5° |
+| BTR-4 AGS | 度与整分，如 6°56′。先将未舍入角度换算为整分，再处理进位和负号 |
+| GP-25、M203、M320、L123A2、SL40、MKE MGL、AK-40GL、HK79、QLG-10、Energa | 取最近的实测档，显示应朝的方位、归零米数、平地落点及偏差。背向档已转 180°，不要再次掉头。无高差校正，不连续插值 |
+| QLZ-87 机瞄 | 仅直瞄归零参考，100 至 1300 米，每 100 米一档 |
+| QLZ-87 3× / 车载、其他 AGS-17、AGS-30、非遥控 Mk19、BRDM-2 / MT-LB UB-32 | 尚无可靠的独立瞄具标定，只给目标方位和水平距离 |
+
+计划会保存在本机，可导出 JSON 跨设备导入。v2 计划包含高程模式和弹道选择，仍可导入 v1 文件。自定义底图或改变地图尺寸会关闭自动高程。自选本地图片只在当前会话生效。
+
+## 获取与安装
+
+[GitHub Releases](https://github.com/liudabo-art/squad-fire-control/releases) 提供已发布版本。源码版本和已上传的安装包可能不同。请以发布页实际附件版本为准。
 
 > ⚠️ **Windows 首次下载/运行提示**：Edge 或 Windows Defender SmartScreen 可能显示“通常不会下载”“未知发布者”或“Windows 已保护你的电脑”。当前 Windows EXE 未使用商业代码签名证书，这是信誉提示，不表示文件损坏。请只从本 Release 下载，并先用附件 `SHA256SUMS.txt` 核对文件。
 >
 > 下载栏：点击文件右侧“…” → “保留” → “仍要保留”（如果出现）。运行时：右键 EXE →“属性”→勾选“解除锁定”→“应用”；再次启动后选择“更多信息”→“仍要运行”。如果公司或学校策略禁止执行，请联系管理员；也可以改用 Windows 免安装版或 Android APK。不要关闭整个 Defender，也不要运行来源不明的文件。
 
-- Android： [Android 8+ APK](https://github.com/liudabo-art/squad-fire-control/releases/latest/download/SQD-Fire-Control-1.0.1-Android.apk)
-- Windows 10/11 x64： [安装版](https://github.com/liudabo-art/squad-fire-control/releases/latest/download/SQD-Fire-Control-1.0.1-Windows-x64-Setup.exe)；[免安装版](https://github.com/liudabo-art/squad-fire-control/releases/latest/download/SQD-Fire-Control-1.0.1-Windows-x64-Portable.exe)
-- [安装说明、SHA-256 和第三方声明](https://github.com/liudabo-art/squad-fire-control/releases/latest)
+[历史版本](https://github.com/liudabo-art/squad-fire-control/releases)
 
-本仓库公开应用源码和构建脚本，不提交 APK、EXE、构建缓存、签名密钥或游戏地图图像。没有本地地图图像时，地图底图通过 SquadCalc 在线加载，因此运行时需要网络。
+Android 8.0 及以上需要较新的 Android System WebView。Windows 支持 10/11 x64。安装包不需要 Node.js 或 Python。
 
-## 本地分发包
+## 资源与离线使用
 
-本机生成的 1.0.1 打包文件位于 `release/distribute/`，不会随源码提交。Android 版要求 Android 8.0 或以上并保持 Android System WebView 更新；Windows 版面向 Windows 10/11 x64。安装后无需 Node.js、Python 或开发环境。离线版本包含 53 张地图底图、图标和 28 种武器/弹药选项；在线地形/高程图仍需网络。
+Git 仓库不含游戏地图图片、安装包、密钥或构建缓存。默认先读本地资源，缺失时联网读取 SquadCalc。离线打包前请将有权使用的底图放入 `map-assets/<地图ID>.webp`，所有底图须齐全或全部省略。可选的 8 位 RGB 地形数据为 `map-assets/<地图ID>.png`，对应上游同图目录的 `heightmap.png`。运行 `node scripts/catalog.cjs` 可列出所需 ID 与本地清单。
 
-手机使用“地图 / 设置”切换页面，单指拖动平移、双指缩放，点击放置炮位和目标。目标距离、方位角/密位、射程状态及高程修正在地图下方即时显示，支持多个目标和内部滚动。电脑和手机可通过导出/导入 JSON 文件交换计划，现有网页版本的标记不会自动迁移到独立应用。
+用 `node scripts/check_maps.cjs` 离线核对 54 张底图和 53 份地形数据。若有使用权限，运行 `node scripts/check_maps.cjs --sync` 可从 SquadCalc 仅补齐缺失或不同的文件。脚本检查下载内容的 SHA-256，通过后先将旧文件备份到 `build/previous-maps-*` 再替换。若上游已换图，校验失败时会保留本地文件。更新版本时请复核新图的边界、比例及高程系数，再更新 `scripts/map-sha256.json`。
 
-Android 包使用持久发布密钥签名。Windows 包未购买商业代码签名证书，因此可能显示“未知发布者”提示。软件仅用于免费、非商业分享；上游来源、作者及完整许可见 `THIRD-PARTY-NOTICES.txt` 与 `licenses/`。
+有 53 张图支持地面高差，Ryloth 缺少校准，使用手动值。程序按各图的 X/Y 尺寸独立取样并做双线性插值。在线地形图和高程图是可见图层，切换它们不会改变解算模式。直接在普通浏览器打开本地 HTML 时，受画布跨域限制，高程数据走在线服务。要在浏览器中用离线高程，请从本地 HTTP 服务打开。Windows 与 Android 包可直接读取随包数据。
 
 ## 从源码构建
 
-在 Windows 开发机安装 Node.js 与 Python，然后运行：
+在 Windows 开发机安装 Node.js 和 Python 3.12 或更高版本，然后运行以下命令。
 
 ```powershell
 npm ci
@@ -38,59 +66,34 @@ npm run build:android
 
 Android 更新必须继续使用原签名：私钥与凭据在 `%USERPROFILE%\.sqd-fire-control\signing\`。请私下备份整个目录，绝不能放入分发包或公开仓库。后续更新时同时增加 Android `versionCode` 和应用版本号。
 
-验证命令：`npm test`；`node scripts/verify_ui.cjs`（需要 Puppeteer 与 Edge）；`node scripts/verify_windows.cjs`。没有本地地图图像时，界面验证覆盖地图元数据和交互；完整离线地图验证需要本机提供全部 53 张有权使用的图像。验证报告及截图位于 `build/verification/`。`python scripts/distribute.py` 仅适用于本机已有 53 张地图、签名 APK 和 Windows 构建产物的情况。
+验证命令
 
-Android 原生验证：`python scripts/bootstrap_android.py --emulator` 获取测试工具，运行 `scripts/start_android_test.ps1` 启动无窗口模拟器，待启动后执行 `python scripts/verify_android.py`。此次发布已在 Android 15 / API 35 模拟器验证安装、断网启动、标记、平移、保存/导入文件选择器和重启保留计划；尚未进行实体手机兼容性测试。Windows 最终 Portable EXE 已实测启动、离线底图和原生剪贴板。
+- `npm test` 校验地图、坐标、射表、单位、射程、飞行时间和复制文字。
+- `node scripts/verify_ui.cjs` 用 Edge 和 Puppeteer 检查布局、多点触控、模式切换、复制、地形修正、计划兼容性与 26 个目标上限。可设置 `PUPPETEER_MODULE` 和 `EDGE_PATH`。
+- `node scripts/verify_windows.cjs` 验证 Windows 解包目录。指定 `SQD_TEST_EXE` 可验证免安装版。
+- `python scripts/bootstrap_android.py --emulator` 下载测试工具，运行 `scripts/start_android_test.ps1` 启动专用模拟器，在另一终端执行 `python scripts/verify_android.py`。
+- `python scripts/distribute.py` 对比 APK、ASAR 和源码的资源并生成 `release/distribute/` 和 SHA-256 清单。打包后修改了共享资源须重新构建。测试结果在 `build/verification/`。
 
 ## 启动
 
-在此目录运行：
+在此目录启动服务。
 
 ```powershell
-python -m http.server 4173
+python -m http.server 4173 --bind 127.0.0.1
 ```
 
 然后打开 `http://127.0.0.1:4173/`。
-
-## 当前功能
-
-- 内置 25 张原版地图与 28 张模组地图，按类别分组；每张地图默认加载对应 SquadCalc 底图
-- 53 张地图分别使用 SquadCalc 上游中的 Squad SDK `corner0/corner1` 边界，X/Y 尺寸保留到厘米并独立换算屏幕像素
-- 地图上绘制真实米制网格：300 米主网格；放大后显示 100 米和约 33.33 米细分网格
-- 鼠标滚轮以指针下的地图位置为锚点缩放；Shift+拖动可平移，适配按钮恢复全图
-- 底图加载失败时可重试或导入本地地图图片
-- 地图下拉列表和底图、地形图、高程图图层选择
-- 点击地图放置炮位
-- 切换到“添加目标”后，点击地图创建 A、B、C… 多目标
-- 拖动炮位或目标，实时更新距离、方位角、密位、弹道仰角和飞行时间
-- 当前武器最大射程范围圈；地图目标同步显示是否在射程内
-- 炮位和目标落点均为 5×5 px 中心点，配合透明 34 px 拖动热区
-- 每个目标按所选弹药显示 100 / 25 伤害边界圈；地图尺寸按 X/Y 实际比例分别换算，拖动和滚轮缩放时同步跟随
-- 目标高度、炮位高度和地图宽高比例修正
-- 5 组社区迫击炮射表，以及 Squad、Galactic Contention、SuperMod、Steel Division 等来源支持的曲射武器参数
-- 导入地图图片（只保留当前会话）
-- 火力计划 JSON 导入/导出
-- localStorage 自动保存标记、地图、图层、武器和比例
-
-## 地图资源
-
-GitHub 源码仓库不包含 `map-assets/` 中的 53 张底图。应用会回退至 SquadCalc 的在线底图服务；使用者也可导入自己有权使用的地图图像。离线分发包需要本机提供完整地图资源。地图图片属于 Squad 游戏素材，版权归 Offworld Industries 等相关权利方及相应模组作者；地图边界和资源路径来自 SquadCalc 上游项目。
 
 ## 公开与许可
 
 仓库公开提供源码，但不将整个项目重新授权为 MIT。SquadCalc 衍生部分保留 `licenses/SquadCalc-LICENSE.txt` 中的非商业限制与署名要求；SquadMC、Lucide 和其他组件保留各自许可证。地图图像未包含在仓库中，也不受这些代码许可证覆盖。因此，当前版本是公开源码项目，不是整体采用 OSI 批准许可证的开源发行版。
 
-## 武器数据边界
+## 数据来源与精度
 
-SQU、GER、BR3、BR4、US6 的迫击炮使用 SquadMC 公布的距离/密位表，表格刻度之间采用线性插值；其最大射程分别为 1,250 m、1,400 m、1,400 m、2,500 m、1,400 m。其余武器使用固定版本 SquadCalc 的速度、重力倍率、仰角、离膛高度、角度修正、火箭减速和弹药寿命参数，按抛体方程计算射角及理论最大射程；模型重力常数采用 SquadCalc 的 9.78 m/s²，射表推导采用 SquadMC 使用的 9.8 m/s²。
+- [Squad 10.7 更新说明](https://www.joinsquad.com/updates/squad-10-7-release-notes)与 [10.6 更新说明](https://www.joinsquad.com/updates/squad-10-6-release-notes)用于核对地图、车辆和武器名称。M1064A3 与 M113A3 的 M121 共用社区模型。
+- 固定版本 [SquadCalc 武器参数](https://github.com/sh4rkman/SquadCalc/blob/0a9453c30ea9196cff61b02aedc16629663d547b/src/data/weapons.js)、[地图边界和标度](https://github.com/sh4rkman/SquadCalc/blob/0a9453c30ea9196cff61b02aedc16629663d547b/src/data/maps.js)、[高程解码](https://github.com/sh4rkman/SquadCalc/blob/0a9453c30ea9196cff61b02aedc16629663d547b/src/js/squadHeightmaps.js)、[弹道](https://github.com/sh4rkman/SquadCalc/blob/0a9453c30ea9196cff61b02aedc16629663d547b/src/js/squadFiringSolution.js)与[伤害公式](https://github.com/sh4rkman/SquadCalc/wiki/Deducing-Damage-Radius)。本项目对 UB-32 两段统一使用平均速度，消除原模型在 500 米处的跳变。飞行时间按水平分量计算，Mk19 RWS 和 BTR-4 AGS 应用 20 秒寿命限制。
+- [SquadMC](https://github.com/Endebert/squadmc/blob/master/calcMortarSettings.js) 的 SQU、GER、BR3、BR4 和 US6 为兼容旧计划保留，只在表内插值。历史表用 9.8 m/s² 推算，社区模型用游戏重力 9.78 m/s²。
+- [Squad Academy 榴弹档位](https://squadacademy.me/roles/grenadier-ranging/#mortar-mode)和[训练场原帖](https://www.reddit.com/r/joinsquad/comments/1xv2t4w/ghetto_launcher_mortar_ranging_guides_for_all_10/)提供 10 型榴弹发射器数据。保留 62 条可判定朝向的非零距离记录，同一距离优先正向或飞行时间较短的记录。排除 GP-25 的零距离档和 M320 朝向有歧义的 55 米档。
+- [阵地迫击炮烟雾弹](https://squadacademy.me/fire-support/firing/)与 [M121 的 M929 白烟弹](https://www.squadintelligence.com/vehicles/BP_M1064A3_M121_Desert)未找到独立标定，按同炮高爆弹模型估算，并在界面和复制文字注明，不显示高爆伤害圈。
 
-这些是社区逆向整理的数据，不是 Offworld 发布的服务器射表。该模型不模拟空气阻力、风、地图高程采样和运行时版本差异；最大射程圈表示平地条件下的理论可达边界。目标的实线 / 虚线圈按 SquadCalc 固定版本中的爆炸参数和伤害衰减公式计算，分别表示 100 / 25 伤害边界，不模拟掩体、护甲、地形遮挡或运行时版本差异。迫击炮射表武器共用 SquadCalc 的通用 Mortar 爆炸参数；PZL-07 的高爆弹和空爆弹分列为两个弹药选项。地图上的点选精度取决于底图边界、SDK 尺寸和像素级标注精度。
-
-来源版本：
-
-- SquadCalc 武器配置：https://github.com/sh4rkman/SquadCalc/blob/24828d6d3081c7ce52b10ef39ec86036ebf010b5/src/data/weapons.js
-- SquadCalc 伤害半径公式：https://github.com/sh4rkman/SquadCalc/blob/24828d6d3081c7ce52b10ef39ec86036ebf010b5/src/js/squadWeapons.js 与 https://github.com/sh4rkman/SquadCalc/wiki/Deducing-Damage-Radius
-- SquadCalc 弹道公式：https://github.com/sh4rkman/SquadCalc/blob/24828d6d3081c7ce52b10ef39ec86036ebf010b5/src/js/squadFiringSolution.js
-- SquadMC 迫击炮射表：https://github.com/Endebert/squadmc/blob/master/calcMortarSettings.js
-
-SquadCalc 上游项目：<https://github.com/sh4rkman/SquadCalc>
+本工具供 Squad 游戏使用。社区解算只计算两端地面高差，不能检测中途山脊、建筑物、树木、车辆姿态和服务器模组造成的偏差。地图边界、像素、武器散布和瞄具刻度都会影响实际落点。伤害圈不考虑护甲和掩体。自动化测试验证软件行为，未在游戏客户端逐项校炮。
